@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "plugins": [
+    {
+      "id": "qwen-plan",
+      "name": "千问 Token Plan",
+      "description": "Token Plan API key inference for Qianwen AI and Alibaba Cloud Model Studio (China), with optional OAuth quota.",
+      "author": "kexue-z",
+      "repository": "https://github.com/kexue-z/cpa-qwen-plan",
+      "license": "MIT",
+      "tags": ["provider", "quota"]
+    }
+  ]
+}

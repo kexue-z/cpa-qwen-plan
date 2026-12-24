@@ -1,0 +1,86 @@
+name: Verify and release
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      CGO_ENABLED: '1'
+      CC: gcc
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.12'
+      - name: Check source and dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          gcc --version
+          go mod download
+          go mod verify
+          go mod tidy -diff
+          test -z "$(gofmt -l .)"
+          go vet ./...
+          go test -mod=readonly ./...
+      - if: runner.os == 'Linux'
+        run: go test -race ./...
+      - name: Package and verify library
+        shell: pwsh
+        run: ./scripts/package.ps1
+      - if: runner.os == 'Windows'
+        name: Smoke test official CPA
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = Join-Path $env:RUNNER_TEMP 'cpa.zip'
+          Invoke-WebRequest 'https://github.com/router-for-me/CLIProxyAPI/releases/download/v8.1.36/CLIProxyAPI_8.1.36_windows_amd64.zip' -OutFile $zip
+          if ((Get-FileHash $zip).Hash -ne '178f8e61f50bacb4d110dec38a33cf4052f30d265d11c1367fcf64e6dcc39e20') { throw 'CPA checksum mismatch' }
+          $dir = Join-Path $env:RUNNER_TEMP 'cpa'
+          Expand-Archive $zip -DestinationPath $dir
+          $env:CPA_TEST_EXE = Join-Path $dir 'cli-proxy-api.exe'
+          go test -mod=readonly -run '^TestCPA$' -count=1 .
+          if ($LASTEXITCODE) { throw 'CPA integration failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plugin-${{ matrix.os }}
+          path: dist/*.zip
+          if-no-files-found: error
+  release:
+    needs: build
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: plugin-*
+          merge-multiple: true
+          path: assets
+      - name: Publish verified archives
+        working-directory: assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          for os in linux windows; do unzip -t "qwen-plan_${TAG#v}_${os}_amd64.zip"; done
+          sha256sum *.zip > checksums.txt
+          sha256sum -c checksums.txt
+          gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes *.zip checksums.txt

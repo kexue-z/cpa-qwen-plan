@@ -1,0 +1,346 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title data-en="Connect Qwen Token Plan · CPA">连接千问 Token Plan · CPA</title>
+<style>
+:root{color-scheme:light dark;--line:#d8dce5;--muted:#535967;--blue:#154eb6;--bg:#f5f7fb;--card:white;--alert:#ad2516}
+@media(prefers-color-scheme:dark){:root{--line:#454852;--muted:#b4bac9;--blue:#9bbfff;--bg:#121317;--card:#1e2026;--alert:#ffa196}}
+body{font:16px/1.55 system-ui,sans-serif;background:var(--bg);margin:0;padding:16px}
+main{background:var(--card);max-width:470px;margin:3vh auto;padding:clamp(16px,5vw,32px);border:1px solid var(--line);border-radius:18px}
+header{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+#language{width:auto;padding:4px 10px;margin:0;color:var(--blue);font-size:14px}
+h1{font-size:23px;margin:4px 0 16px}small,a,summary{color:var(--blue)}p{color:var(--muted);font-size:14px;margin:4px 0 12px;overflow-wrap:anywhere}
+input,select,button{width:100%;box-sizing:border-box;padding:10px;border-radius:9px;border:1px solid var(--line);font:inherit;margin:5px 0 12px;background:transparent;color:inherit}
+button,summary{font-weight:600;cursor:pointer}button:hover{border-color:var(--blue)}button:disabled{opacity:.6;cursor:wait}.primary{background:#1854bd;color:white;border-color:#1854bd;margin:14px 0 0}
+[role=alert],[aria-invalid=true]+p{color:var(--alert)}label,summary{display:block;font-size:14px}summary{display:list-item}details{margin:8px 0}a{overflow-wrap:anywhere}:focus-visible{outline:3px solid var(--blue)}
+[hidden]{display:none!important}fieldset{margin:0;padding:0;border:0;min-width:0}.modes{display:flex;gap:8px}.modes button{padding:6px;font-size:14px;min-width:0}.modes [aria-pressed=true]{color:var(--blue);border-color:currentColor}
+#usage{white-space:pre-line;font-size:16px;color:inherit}
+</style>
+<main>
+<header><small data-en="CPA / Qwen Token Plan">CPA / 千问 Token Plan</small><button id="language" type="button" lang="en">English</button></header>
+<noscript>请启用 JavaScript。 / Please enable JavaScript.</noscript>
+<h1 id="title" data-en="Connect an API key">连接 API Key</h1>
+<form id="connect" autocomplete="off" novalidate><fieldset id="editor">
+<div class="modes"><button type="button" id="add" aria-pressed="true" data-en="New account">新增账号</button><button type="button" id="edit" aria-pressed="false" data-en="Existing account">已有账号</button></div>
+<section id="existing" hidden>
+<button type="button" id="load" data-en="Load accounts">加载已有账号</button>
+<label id="picker" hidden><span data-en="Account">选择账号</span><select id="account"></select></label>
+<p id="info" role="status"></p>
+</section>
+<label id="siteField"><span data-en="Key provider">密钥所属平台</span><select id="platform"><option value="qianwen" data-en="Qianwen AI">千问 AI 平台</option><option value="aliyun" data-en="Alibaba Cloud Model Studio">阿里云百炼</option></select></label>
+<div id="keyField"><label><span id="keyLabel" data-en="Token Plan API key">Token Plan 专用 API Key</span><input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="粘贴完整的 sk-sp- 密钥" data-placeholder="Paste the full sk-sp- key" required aria-describedby="hint"></label>
+<p id="hint" role="status"></p></div>
+<label id="labelField"><span data-en="Account label (optional)">账号备注（可选）</span><input id="label" maxlength="40" placeholder="例如：主账号" data-placeholder="Example: Main account"></label>
+<label id="access"><span data-en="CPA management password">CPA 管理密码</span><input id="password" type="password" autocomplete="off" required placeholder="用于访问当前 CPA" data-placeholder="For this CPA instance"></label>
+<details id="quota"><summary id="summary" data-en="Check quota · Optional OAuth">查询官方额度 · OAuth 可选</summary>
+<p id="help" data-en="Only the API key is needed for chat. Authorize access to see your remaining quota in CPA.">使用模型只需 API Key。授权后可在 CPA 查看套餐余量。</p>
+<button type="button" id="start" data-en="Authorize quota access">授权查询额度</button>
+<section id="pending" hidden>
+<a id="retry" target="_blank" rel="noreferrer noopener" data-en="Reopen the authorization page">重新打开官方授权页</a>
+<p id="instructions"></p>
+<div id="paste" hidden><label><span data-en="Callback URL">回调 URL</span><input id="callback" type="text" spellcheck="false" placeholder="http://127.0.0.1:12345/oauth/callback?…"></label>
+<button type="button" id="confirm" data-en="Confirm callback">确认回调</button></div>
+</section>
+<button type="button" id="skip" hidden data-en="Use API key only">仅使用 API Key</button></details>
+<button class="primary" id="save" data-en="Save API key">保存 API Key</button></fieldset></form>
+<section id="done" hidden><p id="result" role="status"></p>
+<section id="balance" hidden><p id="usage" role="status"></p><p id="quotaError" role="alert"></p>
+<form id="refreshForm" autocomplete="off" novalidate hidden><button id="refresh" data-en="Refresh quota">刷新额度</button></form></section>
+<a href="/management.html#/auth-files" data-en="View credential files">查看认证文件</a></section>
+<p role="alert" id="error"></p>
+</main>
+<script>
+'use strict';
+const el=id=>document.getElementById(id);
+const state=new URLSearchParams(location.search).get('state');
+const key=el('key'),site=el('platform'),save=el('save'),password=el('password');
+const picker=el('account'),load=el('load');
+const pattern=new RegExp('__KEY_PATTERN__');
+let existing=false,accounts=[],account=null,epoch=0,authorized=false;
+let timer,expiry,deadline,delay,quotaIndex;
+
+// Keep translations on the current elements. Switching language never resets the form or OAuth flow.
+const language=el('language'),preference='qwen-plan.language';
+const labels=new Map(),defaults=new Map();
+let english=false;
+function bind(node,zh,en,prop='textContent'){
+ const render=()=>{node[prop]=english?en:zh};
+ labels.set(node,render);render();
+}
+for(const node of document.querySelectorAll('[data-en],[data-placeholder]')){
+ const prop=node.hasAttribute('data-en')?'textContent':'placeholder';
+ const args=[node[prop],node.dataset.en||node.dataset.placeholder,prop];
+ defaults.set(node,args);bind(node,...args);
+}
+function text(id,zh='',en=''){bind(el(id),zh,en)}
+function restore(id){const node=el(id);bind(node,...defaults.get(node))}
+function setLanguage(en){
+ english=en;document.documentElement.lang=en?'en':'zh-CN';
+ language.textContent=en?'中文':'English';language.lang=en?'zh-CN':'en';
+ for(const render of labels.values())render();
+ if(password.validity.customError)password.setCustomValidity(passwordPrompt());
+ if(picker.options.length){
+  picker.options[0].text=en?'Select an account':'请手动选择账号';
+  accounts.forEach((a,i)=>{picker.options[i+1].text=describe(a)[en?1:0]});
+ }
+}
+let preferred;
+try{preferred=localStorage.getItem(preference)}catch{}
+const browser=(navigator.languages||[navigator.language]).find(lang=>/^(zh|en)(-|$)/i.test(lang));
+setLanguage(preferred==='en'||preferred!=='zh-CN'&&/^en/i.test(browser));
+language.onclick=()=>{
+ setLanguage(!english);
+ try{localStorage.setItem(preference,document.documentElement.lang)}catch{}
+};
+function validate(){
+ const value=key.value.trim();
+ const valid=existing&&!value||pattern.test(value);
+ key.setAttribute('aria-invalid',String(!valid));
+ if(valid&&value)text('hint','格式校验通过','Key format looks valid.');
+ else if(valid)text('hint');
+ else if(/[*•…]/u.test(value))text('hint','这是脱敏的 Key，请使用完整的 Token Plan 专用 Key','This key is masked. Paste the full Token Plan API key.');
+ else text('hint','请填写以 sk-sp- 开头的完整专用 Key，检查是否包含空格或换行','Enter the full sk-sp- key without spaces or line breaks.');
+ return valid;
+}
+key.oninput=validate;
+key.onblur=()=>{key.value=key.value.trim();validate()};
+function passwordPrompt(){return english?'Enter the CPA management password.':'请输入 CPA 管理密码'}
+function checkPassword(){
+ password.setCustomValidity(password.value.trim()?'':passwordPrompt());
+ return password.reportValidity();
+}
+function ready(){
+ if(el('editor').disabled||existing&&!account)return false;
+ if(!validate()){key.focus();return false}
+ return checkPassword();
+}
+class Notice extends Error{
+ constructor(zh,en){super(zh);this.en=en}
+}
+function message(e){return e instanceof Notice?[e.message,e.en]:['请求失败，请检查连接后重试','Request failed. Check your connection and try again.']}
+async function api(path,body,timeout=30000){
+ const headers={Authorization:'Bearer '+password.value.trim()};
+ if(body)headers['Content-Type']='application/json';
+ const controller=new AbortController(),abort=setTimeout(()=>controller.abort(),timeout);
+ try{
+  const res=await fetch(path,{method:body?'POST':'GET',headers,body:JSON.stringify(body),mode:'same-origin',redirect:'error',cache:'no-store',signal:controller.signal});
+  if([401,403].includes(res.status))throw new Notice('CPA 管理密码错误或无访问权限','Incorrect CPA management password or access denied.');
+  if(res.status===410)throw new Notice('会话已过期，请从 CPA 重新登录','Session expired. Start again from CPA.');
+  if(res.status===409)throw new Notice('会话或账号状态已变化，请从 CPA 重新登录','The session or account changed. Start again from CPA.');
+  if(!res.ok&&body?.action==='complete')throw new Notice('未能确认授权，请检查回调地址或重新发起授权','Could not confirm authorization. Check the callback URL or start again.');
+  if(!res.ok)throw new Notice('请求未成功，请检查输入或稍后重试','Check your input or try again later.');
+  return await res.json();
+ }finally{clearTimeout(abort)}
+}
+// Each state has one flow. Discard queued operations after a change of account or platform.
+let sessionQueue=Promise.resolve();
+function request(action,fields={}){
+ const ticket=epoch,body={state,action,...fields};
+ if(action!=='accounts'){
+  body.platform=account?account.platform:site.value;
+  if(account)body.auth_index=account.auth_index;
+ }
+ const result=sessionQueue.then(()=>{
+  if(ticket!==epoch)throw new Notice('已取消','Canceled.');
+  return api('/v0/management/qwen-plan/session',body);
+ });
+ sessionQueue=result.catch(()=>{});
+ return result;
+}
+function clearFlow(){
+ clearTimeout(timer);clearTimeout(expiry);
+ el('pending').hidden=el('paste').hidden=true;el('confirm').disabled=false;
+ el('callback').value='';el('retry').removeAttribute('href');text('instructions');
+}
+function resetOAuth(){
+ ++epoch;clearFlow();authorized=false;text('error');
+ el('skip').hidden=true;el('start').hidden=false;save.disabled=false;
+ restore('summary');
+ if(account?.has_oauth)text('start','重新授权查询额度','Renew quota access');
+ else if(existing)text('start','补充额度授权','Add quota access');
+ else restore('start');
+ if(existing){
+  text('skip','放弃本次授权，保留原状态','Cancel and keep current access');
+  text('save','保存更改','Save changes');
+ }else{restore('skip');restore('save')}
+}
+function describe(a){
+ const qianwen=a.platform==='qianwen';
+ const status=a.has_oauth?(a.has_key?'已授权 · 有 Key':'已授权 · 无 Key'):a.has_key?'仅 Key':'未授权 · 无 Key';
+ const access=a.has_oauth?(a.has_key?'OAuth and key':'OAuth only'):a.has_key?'Key only':'No OAuth or key';
+ return [
+  `${qianwen?'千问 AI 平台':'阿里云百炼'} · 备注：${a.label||'无'} · 文件：${a.name} · ${status} · ${a.disabled?'已停用':'启用中'}`,
+  `${qianwen?'Qianwen AI':'Alibaba Cloud Model Studio'} · Label: ${a.label||'None'} · File: ${a.name} · ${access} · ${a.disabled?'Disabled':'Enabled'}`
+ ];
+}
+function selectAccount(a){
+ account=a||null;key.value='';key.removeAttribute('aria-invalid');text('hint');
+ if(account)text('info',...describe(account));else text('info');
+ el('keyField').hidden=el('quota').hidden=save.hidden=existing&&!account;
+ el('quota').open=!!account;
+ if(!account)restore('key');
+ else if(account.has_key)bind(key,'留空保留原 Key','Leave blank to keep the current key','placeholder');
+ else bind(key,'仅授权可留空','Optional for quota access only','placeholder');
+ resetOAuth();
+}
+function clearAccounts(){
+ accounts=[];picker.replaceChildren(new Option(english?'Select an account':'请手动选择账号',''));
+ el('picker').hidden=true;load.disabled=false;restore('load');selectAccount(null);
+}
+function switchMode(edit){
+ if(existing===edit)return;
+ existing=edit;
+ el('add').setAttribute('aria-pressed',String(!edit));el('edit').setAttribute('aria-pressed',String(edit));
+ el('existing').hidden=!edit;el('siteField').hidden=el('labelField').hidden=edit;
+ el(edit?'existing':'quota').before(el('access'));
+ el('label').value='';key.required=!edit;
+ if(edit){
+  text('title','更新已有账号','Update an account');
+  text('keyLabel','更换 API Key（可选）','Replace API key (optional)');
+  text('help','只换 Key 可跳过授权。只更新授权请留空 Key，也可同时更新两项。','Skip authorization to change only the key. Leave the key blank to update only quota access, or update both.');
+ }else{restore('title');restore('keyLabel');restore('help')}
+ clearAccounts();
+}
+el('add').onclick=()=>switchMode(false);
+el('edit').onclick=()=>switchMode(true);
+site.onchange=()=>selectAccount(null);
+picker.onchange=()=>selectAccount(accounts.find(a=>a.auth_index===picker.value));
+password.oninput=()=>{
+ password.setCustomValidity('');
+ if(el('editor').disabled)return;
+ if(existing)clearAccounts();else resetOAuth();
+};
+load.onclick=async()=>{
+ if(!checkPassword())return;
+ clearAccounts();const ticket=epoch;
+ load.disabled=true;text('load','正在加载…','Loading…');
+ try{
+  const data=await request('accounts');if(ticket!==epoch)return;
+  if(!Array.isArray(data.accounts))throw new Notice('账号列表格式无效，请重新加载','Invalid account list. Reload the accounts.');
+  accounts=data.accounts.filter(a=>a?.auth_index&&['qianwen','aliyun'].includes(a.platform));
+  if(!accounts.length){text('info','暂无可选账号，请切换到新增账号。','No accounts found. Switch to New account.');return}
+  for(const a of accounts)picker.add(new Option(describe(a)[english?1:0],a.auth_index));
+  picker.value='';el('picker').hidden=false;picker.focus();
+ }catch(e){if(ticket===epoch)text('error',...message(e))}
+ finally{if(ticket===epoch){load.disabled=false;restore('load')}}
+};
+el('skip').onclick=resetOAuth;
+function expired(ticket){
+ if(ticket!==epoch)return true;
+ if(Date.now()<deadline)return false;
+ resetOAuth();text('error','授权等待已过期，请重新发起授权','Authorization timed out. Start again.');return true;
+}
+async function complete(ticket){
+ if(el('pending').hidden||el('confirm').disabled||expired(ticket))return;
+ clearTimeout(timer);el('confirm').disabled=true;
+ try{
+  const data=await request('complete',{callback:el('callback').value});if(expired(ticket))return;
+  if(data.pending){el('confirm').disabled=false;timer=setTimeout(()=>complete(ticket),delay);return}
+  if(data.authorized!==true)throw new Notice('授权未完成，请重新发起','Authorization incomplete. Start again.');
+  ++epoch;clearFlow();authorized=true;save.disabled=false;text('error');
+  text('summary','本次授权成功 · 请保存','Authorized · Save to apply');
+  if(existing)text('save','保存更改和额度授权','Save changes and quota access');
+  else text('save','保存 API Key 和额度授权','Save API key and quota access');
+ }catch(e){if(ticket===epoch){resetOAuth();text('error',...message(e))}}
+}
+el('confirm').onclick=()=>{
+ if(!el('callback').value.trim()){el('callback').focus();return}
+ complete(epoch);
+};
+el('start').onclick=async()=>{
+ if(!ready())return;
+ resetOAuth();const ticket=epoch,device=(account?.platform||site.value)==='qianwen';
+ const popup=window.open('about:blank','_blank');if(popup)popup.opener=null;
+ el('start').hidden=true;el('skip').hidden=false;save.disabled=true;
+ text('summary','等待授权 · 可跳过','Waiting for authorization · Optional');
+ try{
+  const data=await request('start');if(ticket!==epoch){popup?.close();return}
+  const url=new URL(data.url);
+  if(url.origin!==(device?'https://account.qianwenai.com':'https://signin.aliyun.com'))throw new Notice('授权地址无效','Invalid authorization URL.');
+  el('retry').href=url.href;el('paste').hidden=device;el('pending').hidden=false;
+  if(device)text('instructions','在千问页面确认后，本页会自动更新。','Confirm on the Qianwen page. This page will update automatically.');
+  else text('instructions','授权后复制地址栏的完整回调 URL，即使浏览器提示无法连接也可以复制。','After authorization, copy the full callback URL from the address bar, even if the browser cannot connect.');
+  if(popup)popup.location.replace(url.href);
+  delay=Math.max(2000,Number(data.delay)||3000);
+  deadline=Date.now()+600000;expiry=setTimeout(()=>expired(ticket),600000);
+  if(device)timer=setTimeout(()=>complete(ticket),delay);
+ }catch(e){popup?.close();if(ticket===epoch){resetOAuth();text('error',...message(e))}}
+};
+function englishWindow(label){
+ const names={'每周':'Weekly','每月':'Monthly','月':'Monthly','千问 AI':'Qianwen AI','阿里云百炼':'Alibaba Cloud Model Studio','套餐':'Plan'};
+ if(Object.prototype.hasOwnProperty.call(names,label))return names[label];
+ const units={'小时':'hour','天':'day','周':'week','个月':'month'};
+ return label.replace(/^(\d+)(小时|天|周|个月)$/,(_,count,unit)=>`${count} ${units[unit]}${count==='1'?'':'s'}`);
+}
+async function refreshQuota(){
+ const refresh=el('refresh');
+ if(refresh.disabled||!quotaIndex)return;
+ refresh.disabled=true;text('quotaError');text('usage','正在刷新额度…','Refreshing quota…');
+ try{
+  const response=api('/v8/management/plugins/qwen-plan/quota',{auth_index:quotaIndex});
+  password.value='';
+  const data=await response,zh=[],en=[];
+  for(const group of data.groups||[]){
+   for(const bucket of group.buckets||[]){
+    const fraction=bucket.remainingFraction;
+    if(!Number.isFinite(fraction)||fraction<0||fraction>1)continue;
+    const label=bucket.window||group.displayName||'套餐',percent=Math.round(fraction*10000)/100;
+    zh.push(`${label}：剩余 ${percent}%`);en.push(`${englishWindow(label)}: ${percent}% remaining`);
+   }
+  }
+  if(!zh.length)throw new Notice('未获取到套餐余量，请检查订阅和授权状态','No quota data. Check your subscription and authorization.');
+  const tier=data.subscription?.tierName;
+  if(tier){zh.unshift(tier);en.unshift(tier)}
+  text('usage',zh.join('\n'),en.join('\n'));
+ }catch(e){
+  const [zh,en]=message(e);text('usage');text('quotaError','额度刷新失败：'+zh,'Quota refresh failed: '+en);
+ }finally{refresh.disabled=false}
+}
+el('refreshForm').onsubmit=e=>{e.preventDefault();if(checkPassword())refreshQuota()};
+async function confirmWrite(){
+ for(let i=0;i<12;i++){
+  const data=await api('/v8/management/oauth/status?state='+encodeURIComponent(state),undefined,10000);
+  if(data.status==='ok')return;
+  if(data.status==='error')throw new Notice('CPA 写入失败，请检查认证文件后重新登录','CPA could not save the file. Check your credentials and sign in again.');
+  if(i<11)await new Promise(resolve=>setTimeout(resolve,1000));
+ }
+ throw new Notice('等待 CPA 写入超时，请返回 CPA 确认结果','Save confirmation timed out. Check the result in CPA.');
+}
+el('connect').onsubmit=async e=>{
+ e.preventDefault();if(save.disabled||!ready())return;
+ const value=key.value.trim();
+ if(account&&!value&&!authorized){text('error','请填写新 Key 或完成一次额度授权','Enter a new key or authorize quota access.');return}
+ const fields={key:value,include_oauth:authorized};
+ if(!account)fields.label=el('label').value;
+ el('editor').disabled=true;text('error');
+ let data;
+ try{
+  data=await request('save',fields);
+  if(data.submitted!==true)throw new Notice('CPA 未确认提交，请检查账号状态','CPA did not confirm the submission. Check the account status.');
+ }catch(e){el('editor').disabled=false;text('error',...message(e));return}
+ key.value='';el('connect').hidden=true;el('done').hidden=false;
+ text('title','正在保存','Saving…');text('result','等待 CPA 写入认证文件。','Waiting for CPA to save the credential file.');
+ try{
+  await confirmWrite();
+ }catch(e){
+  password.value='';text('title','未确认写入','Save not confirmed');text('result',...message(e));return;
+ }
+ if(account){
+  text('title','账号已更新','Account updated');
+  text('result',`CPA 已写入 ${account.name}。${account.disabled?'账号仍处于停用状态。':''}`,`CPA saved ${account.name}.${account.disabled?' The account is still disabled.':''}`);
+ }else{
+  text('title','API Key 已保存','API key saved');
+  text('result','可在客户端选择 qplan/ 前缀的模型。','Select a model with the qplan/ prefix in your client.');
+ }
+ quotaIndex=data.auth_index||account?.auth_index;
+ if(authorized||account?.has_oauth){
+  el('balance').hidden=false;
+  if(quotaIndex){
+   await refreshQuota();
+   bind(password,'手动刷新时请重新输入','Re-enter to refresh quota','placeholder');
+   el('refreshForm').prepend(el('access'));el('refreshForm').hidden=false;
+  }else text('quotaError','未返回账号索引，请在 CPA 额度管理中刷新额度。','No account index returned. Refresh in CPA quota management.');
+ }
+ password.value='';
+};
+</script></html>
