@@ -91,6 +91,36 @@ func TestChatWithPlanKey(t *testing.T) {
 	}
 }
 
+type fakeRespHost struct {
+	api.HostHTTPClient
+	t *testing.T
+}
+
+func (h fakeRespHost) Do(_ context.Context, r api.HTTPRequest) (api.HTTPResponse, error) {
+	var b map[string]json.RawMessage
+	if json.Unmarshal(r.Body, &b) != nil || string(b["model"]) != `"test-model"` ||
+		string(b["stream"]) != `true` || b["input"] == nil || b["tools"] == nil ||
+		!strings.HasSuffix(r.URL, "/compatible-mode/v1/responses") ||
+		r.Headers.Get("Authorization") != "Bearer sk-sp-test-placeholder" ||
+		r.Headers.Get("Accept") != "text/event-stream" {
+		h.t.Fatalf("incorrect upstream responses request: %s %s", r.Method, r.URL)
+	}
+	return api.HTTPResponse{StatusCode: 200, Headers: map[string][]string{"Content-Type": {"application/json"}}, Body: []byte(`{"object":"response"}`)}, nil
+}
+
+func TestResponsesWithPlanKey(t *testing.T) {
+	raw := []byte(`{"type":"qwen-plan","platform":"qianwen","api_key":"sk-sp-test-placeholder"}`)
+	payload := []byte(`{"model":"qplan/test-model","input":[{"type":"message","role":"developer","content":[{"type":"input_text","text":"sys"}]}],"tools":[{"type":"function","name":"f"}]}`)
+	resp, err := executor().Execute(t.Context(), api.ExecutorRequest{
+		StorageJSON: raw, Model: "qplan/test-model", Payload: payload,
+		SourceFormat: "openai-response", Format: "openai-response", Stream: true,
+		HTTPClient: fakeRespHost{t: t},
+	})
+	if err != nil || string(resp.Payload) != `{"object":"response"}` {
+		t.Fatalf("responses failed: %v %s", err, resp.Payload)
+	}
+}
+
 func TestOAuthFailureDoesNotDisableKey(t *testing.T) {
 	ctx := t.Context()
 	p := newProvider(nil, failingRefresh{})

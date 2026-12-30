@@ -109,6 +109,31 @@ func TestCPA(t *testing.T) {
 				return
 			}
 			fmt.Fprintf(w, `{"id":"chatcmpl-fixture","object":"chat.completion","model":%q,"choices":[{"index":0,"message":{"role":"assistant","content":"fixture-pong"},"finish_reason":"stop"}]}`, model)
+		case "POST /responses":
+			var rr struct {
+				Model  string           `json:"model"`
+				Stream bool             `json:"stream"`
+				Input  []map[string]any `json:"input"`
+				Tools  []map[string]any `json:"tools"`
+			}
+			if json.NewDecoder(r.Body).Decode(&rr) != nil || rr.Model != model ||
+				len(rr.Input) != 2 || rr.Input[0]["role"] != "developer" || len(rr.Tools) != 1 {
+				t.Error("unexpected upstream responses request")
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if rr.Stream {
+				if r.Header.Get("Accept") != "text/event-stream" {
+					t.Error("missing event stream header on responses")
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				fmt.Fprintf(w, "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_fixture\",\"object\":\"response\",\"model\":%q}}\n\n", model)
+				w.(http.Flusher).Flush()
+				fmt.Fprintf(w, "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"item_id\":\"msg_fixture\",\"delta\":\"fixture-resp-stream\"}\n\n")
+				fmt.Fprintf(w, "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_fixture\",\"object\":\"response\",\"model\":%q,\"status\":\"completed\",\"output\":[]}}\n\n", model)
+				return
+			}
+			fmt.Fprintf(w, `{"id":"resp_fixture","object":"response","model":%q,"status":"completed","output":[{"id":"msg_fixture","type":"message","role":"assistant","content":[{"type":"output_text","text":"fixture-resp-pong","annotations":[]}]}]}`, model)
 		default:
 			t.Errorf("unexpected upstream request: %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -218,8 +243,9 @@ plugins:
 			if resp.StatusCode == status {
 				defer resp.Body.Close()
 				if out != nil {
-					if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
-						t.Fatalf("%s: decode response: %v", operation, err)
+					raw, readErr := io.ReadAll(resp.Body)
+					if readErr != nil || json.Unmarshal(raw, out) != nil {
+						t.Fatalf("%s: decode response (len=%d, err=%v): %s", operation, len(raw), readErr, redact.Replace(string(raw)))
 					}
 				}
 				return
@@ -232,7 +258,7 @@ plugins:
 				_ = json.Unmarshal(problem.Error, &detail.Message)
 			}
 			// CPA can publish the model before its scheduler sees the credential.
-			if path == "/v1/chat/completions" && resp.StatusCode == 503 &&
+			if (path == "/v1/chat/completions" || path == "/v1/responses") && resp.StatusCode == 503 &&
 				strings.HasPrefix(detail.Message, "auth_not_found:") && time.Now().Before(deadline) {
 				time.Sleep(100 * time.Millisecond)
 				req.Body, err = req.GetBody()
@@ -333,7 +359,43 @@ plugins:
 			t.Fatal("missing simulated chat response")
 		}
 	}
+	verifyResponses := func() {
+		t.Helper()
+		var rreply struct {
+			Object string `json:"object"`
+			Model  string `json:"model"`
+			Output []struct {
+				Content []struct{ Text string } `json:"content"`
+			} `json:"output"`
+		}
+		call("/v1/responses", client, map[string]any{
+			"model": "qplan/" + model,
+			"input": []map[string]any{
+				{"type": "message", "role": "developer", "content": []map[string]string{{"type": "input_text", "text": "sys"}}},
+				{"type": "message", "role": "user", "content": []map[string]string{{"type": "input_text", "text": "ping"}}},
+			},
+			"tools": []map[string]any{{"type": "function", "name": "echo", "parameters": map[string]any{"type": "object"}}},
+		}, 200, &rreply)
+		if rreply.Object != "response" || rreply.Model != model || len(rreply.Output) != 1 ||
+			len(rreply.Output[0].Content) == 0 || rreply.Output[0].Content[0].Text != "fixture-resp-pong" {
+			t.Fatalf("missing simulated native responses reply: %+v", rreply)
+		}
+	}
 	verify()
+	verifyResponses()
+	respStreamBody := fmt.Sprintf(`{"model":"qplan/%s","stream":true,"input":[{"type":"message","role":"developer","content":[{"type":"input_text","text":"sys"}]},{"type":"message","role":"user","content":[{"type":"input_text","text":"ping"}]}],"tools":[{"type":"function","name":"echo"}]}`, model)
+	respReq, err := http.NewRequest(http.MethodPost, baseURL+"/v1/responses", strings.NewReader(respStreamBody))
+	must(err)
+	respReq.Header = headers(client)
+	respResp, err := host.Do(respReq)
+	must(err)
+	respBytes, err := io.ReadAll(io.LimitReader(respResp.Body, 256<<10))
+	respResp.Body.Close()
+	must(err)
+	if respResp.StatusCode != 200 || !strings.HasPrefix(respResp.Header.Get("Content-Type"), "text/event-stream") ||
+		!bytes.Contains(respBytes, []byte("fixture-resp-stream")) || !bytes.Contains(respBytes, []byte("response.completed")) {
+		t.Fatalf("incomplete native responses stream (HTTP %d): %s", respResp.StatusCode, redact.Replace(string(respBytes[:min(len(respBytes), 2000)])))
+	}
 	stream := fmt.Sprintf(`{"model":"qplan/%s","stream":true,"messages":[{"role":"user","content":"ping"}]}`, model)
 	req, err := http.NewRequest(http.MethodPost, baseURL+"/v1/chat/completions", strings.NewReader(stream))
 	must(err)

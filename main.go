@@ -36,7 +36,7 @@ func plugin(host kit.Caller) (*kit.Runtime, error) {
 		Capabilities: api.Capabilities{
 			AuthProvider: p, QuotaProvider: p, ModelProvider: p, ManagementAPI: p,
 			Executor: executor(), ExecutorModelScope: api.ExecutorModelScopeBoth,
-			ExecutorInputFormats: []string{"openai"}, ExecutorOutputFormats: []string{"openai"},
+			ExecutorInputFormats: []string{"openai", "openai-response"}, ExecutorOutputFormats: []string{"openai", "openai-response"},
 		},
 	}, host)
 }

@@ -65,12 +65,14 @@ func (*provider) ModelsForAuth(ctx context.Context, r api.AuthModelRequest) (api
 }
 
 func executor() kit.Passthrough {
-	return kit.Passthrough{Provider: id, BuildRequest: chat, PrepareHTTP: func(context.Context, api.ExecutorHTTPRequest) (api.HTTPRequest, error) {
+	return kit.Passthrough{Provider: id, BuildRequest: build, PrepareHTTP: func(context.Context, api.ExecutorHTTPRequest) (api.HTTPRequest, error) {
 		return api.HTTPRequest{}, failure(403, "仅限套餐推理端点")
 	}}
 }
 
-func chat(_ context.Context, r api.ExecutorRequest) (api.HTTPRequest, error) {
+// build forwards native OpenAI Responses payloads straight to the upstream
+// Responses endpoint, keeping chat-completions input on Chat Completions.
+func build(_ context.Context, r api.ExecutorRequest) (api.HTTPRequest, error) {
 	var req api.HTTPRequest
 	a, err := decode(r.StorageJSON)
 	if err != nil || a.Disabled || a.Key == "" {
@@ -83,7 +85,11 @@ func chat(_ context.Context, r api.ExecutorRequest) (api.HTTPRequest, error) {
 	}
 	body["model"], _ = json.Marshal(model)
 	body["stream"], _ = json.Marshal(r.Stream)
-	req = api.HTTPRequest{Method: "POST", URL: endpoints[a.Platform] + "/chat/completions", Headers: headers(a.Key)}
+	path := "/chat/completions"
+	if r.SourceFormat == "openai-response" || (r.SourceFormat == "" && r.Format == "openai-response") {
+		path = "/responses"
+	}
+	req = api.HTTPRequest{Method: "POST", URL: endpoints[a.Platform] + path, Headers: headers(a.Key)}
 	if r.Stream {
 		req.Headers.Set("Accept", "text/event-stream")
 	}

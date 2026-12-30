@@ -2,7 +2,7 @@
 
 中文 | [English](README_EN.md) · [更新记录](CHANGELOG.md)
 
-为 [CLIProxyAPI（CPA）](https://github.com/router-for-me/CLIProxyAPI) 接入千问 AI 和阿里云百炼国内站个人版 Token Plan。支持 OpenAI 兼容的 Chat Completions 和流式输出。**推理用套餐 Key，查额度才需要 OAuth。**
+为 [CLIProxyAPI（CPA）](https://github.com/router-for-me/CLIProxyAPI) 接入千问 AI 和阿里云百炼国内站个人版 Token Plan。Responses 请求原生转发到上游 Responses API（`/v1/responses`，含流式），Chat Completions 请求走 `/v1/chat/completions`。**推理用套餐 Key，查额度才需要 OAuth。**
 
 ## 安装
 

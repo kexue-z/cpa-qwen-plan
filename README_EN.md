@@ -2,7 +2,7 @@
 
 [中文](README.md) | English · [Changelog](CHANGELOG.md)
 
-A [CLIProxyAPI (CPA)](https://github.com/router-for-me/CLIProxyAPI) plugin for personal Token Plan subscriptions on Qianwen AI and Alibaba Cloud Model Studio in mainland China. Supports OpenAI-compatible Chat Completions and streaming. **Use the plan key for chat. OAuth is only needed for quota checks.**
+A [CLIProxyAPI (CPA)](https://github.com/router-for-me/CLIProxyAPI) plugin for personal Token Plan subscriptions on Qianwen AI and Alibaba Cloud Model Studio in mainland China. Responses requests are forwarded natively to the upstream Responses API (`/v1/responses`, including streaming); Chat Completions requests use `/v1/chat/completions`. **Use the plan key for chat. OAuth is only needed for quota checks.**
 
 ## Install
 
