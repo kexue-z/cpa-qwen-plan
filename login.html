@@ -127,6 +127,12 @@ async function api(path,body,timeout=30000){
   if([401,403].includes(res.status))throw new Notice('CPA 管理密码错误或无访问权限','Incorrect CPA management password or access denied.');
   if(res.status===410)throw new Notice('会话已过期，请从 CPA 重新登录','Session expired. Start again from CPA.');
   if(res.status===409)throw new Notice('会话或账号状态已变化，请从 CPA 重新登录','The session or account changed. Start again from CPA.');
+  if(res.status===502&&body?.action==='save')throw new Notice('无法确认 CPA 已写入新凭据，请重新加载账号核对。','Could not verify saved credentials. Reload the account to check.');
+  if(!res.ok&&path.endsWith('/quota')){
+   const details=await res.json().catch(()=>null);
+   if(JSON.stringify(details)?.includes('额度授权已过期'))throw new Notice('CPA 读取到的额度授权已过期，请在已有账号中重新授权并保存。','CPA read an expired grant. Renew and save quota access for the existing account.');
+   throw new Notice('CPA 未返回额度数据（HTTP '+res.status+'），请在额度管理中查看详情。','CPA returned no quota data (HTTP '+res.status+'). Check quota management.');
+  }
   if(!res.ok&&body?.action==='complete')throw new Notice('未能确认授权，请检查回调地址或重新发起授权','Could not confirm authorization. Check the callback URL or start again.');
   if(!res.ok)throw new Notice('请求未成功，请检查输入或稍后重试','Check your input or try again later.');
   return await res.json();
@@ -166,8 +172,8 @@ function resetOAuth(){
 }
 function describe(a){
  const qianwen=a.platform==='qianwen';
- const status=a.has_oauth?(a.has_key?'已授权 · 有 Key':'已授权 · 无 Key'):a.has_key?'仅 Key':'未授权 · 无 Key';
- const access=a.has_oauth?(a.has_key?'OAuth and key':'OAuth only'):a.has_key?'Key only':'No OAuth or key';
+ const status=a.quota_expired?(a.has_key?'额度授权已过期 · 有 Key':'额度授权已过期 · 无 Key'):a.has_oauth?(a.has_key?'已授权 · 有 Key':'已授权 · 无 Key'):a.has_key?'仅 Key':'未授权 · 无 Key';
+ const access=a.quota_expired?(a.has_key?'Quota authorization expired · Key saved':'Quota authorization expired · No key'):a.has_oauth?(a.has_key?'OAuth and key':'OAuth only'):a.has_key?'Key only':'No OAuth or key';
  return [
   `${qianwen?'千问 AI 平台':'阿里云百炼'} · 备注：${a.label||'无'} · 文件：${a.name} · ${status} · ${a.disabled?'已停用':'启用中'}`,
   `${qianwen?'Qianwen AI':'Alibaba Cloud Model Studio'} · Label: ${a.label||'None'} · File: ${a.name} · ${access} · ${a.disabled?'Disabled':'Enabled'}`

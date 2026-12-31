@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"strings"
+	"time"
 	"unicode"
 
 	kit "github.com/TogetherWeOwn/cliproxy-provider-kit"
@@ -14,13 +15,14 @@ import (
 )
 
 type recordInfo struct {
-	Index    string `json:"auth_index"`
-	Name     string `json:"name"`
-	Platform string `json:"platform"`
-	Label    string `json:"label"`
-	HasKey   bool   `json:"has_key"`
-	HasOAuth bool   `json:"has_oauth"`
-	Disabled bool   `json:"disabled"`
+	Index        string `json:"auth_index"`
+	Name         string `json:"name"`
+	Platform     string `json:"platform"`
+	Label        string `json:"label"`
+	HasKey       bool   `json:"has_key"`
+	QuotaExpired bool   `json:"quota_expired,omitempty"`
+	HasOAuth     bool   `json:"has_oauth"`
+	Disabled     bool   `json:"disabled"`
 }
 
 func recordCall(ctx context.Context, host kit.Caller, method string, request, result any) error {
@@ -98,7 +100,8 @@ func readRecord(ctx context.Context, host kit.Caller, f api.HostAuthFileEntry) (
 	}
 	info := recordInfo{
 		Index: f.AuthIndex, Name: f.Name, Platform: a.Platform, Label: a.Label,
-		HasKey: a.Key != "", HasOAuth: a.Token.Access != "", Disabled: a.Disabled || f.Disabled,
+		QuotaExpired: a.Token.Access != "" && !a.Token.Expiry.IsZero() && !a.Token.Expiry.After(time.Now()),
+		HasKey:       a.Key != "", HasOAuth: a.Token.Access != "", Disabled: a.Disabled || f.Disabled,
 	}
 	if a.containsSecret(info.Name) || a.containsSecret(info.Index) {
 		return recordInfo{}, nil, failure(400, "认证记录包含敏感展示字段")

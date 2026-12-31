@@ -84,12 +84,21 @@ func (p *provider) prepareSave(ctx context.Context, s *session, c command) api.M
 	if err != nil {
 		return problem(400, "无法保存，请检查账号状态、备注和专用 Key")
 	}
-	// An OAuth-only commit can leave CPA using the old runtime key.
-	if c.Index != "" && key != "" {
+	// The login callback alone may skip a write when has_oauth stays true.
+	if c.Index != "" {
 		var updated api.HostAuthSaveResponse
 		req := api.HostAuthSaveRequest{Name: auth.FileName, JSON: auth.StorageJSON}
 		if err := recordCall(ctx, p.host, pluginabi.MethodHostAuthSave, req, &updated); err != nil || updated.Name != auth.FileName {
-			return problem(502, "无法更新 CPA 密钥")
+			return problem(502, "无法更新 CPA 认证文件")
+		}
+		info, stored, readErr := loadRecord(ctx, p.host, c.Index)
+		actual, decodeErr := decode(stored)
+		expected, expectedErr := decode(auth.StorageJSON)
+		if readErr != nil || decodeErr != nil || expectedErr != nil || info.Name != auth.FileName ||
+			actual.Key != expected.Key || actual.Platform != expected.Platform || actual.Disabled != expected.Disabled ||
+			actual.Token.Access != expected.Token.Access || actual.Token.Refresh != expected.Token.Refresh ||
+			actual.Token.ClientID != expected.Token.ClientID || !actual.Token.Expiry.Equal(expected.Token.Expiry) {
+			return problem(502, "未能确认新凭据已写入，请重新加载账号")
 		}
 	}
 	s.saved = &auth

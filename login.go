@@ -19,10 +19,11 @@ const base = "/v0/resource/plugins/" + id
 const sessionPath = "/" + id + "/session"
 
 type provider struct {
-	host     kit.Caller
-	clients  map[string]plan.Platform
-	mu       sync.Mutex
-	sessions map[string]*session
+	host        kit.Caller
+	clients     map[string]plan.Platform
+	mu          sync.Mutex
+	directories map[[32]byte]directoryEntry
+	sessions    map[string]*session
 }
 
 func newProvider(q, a plan.Platform) *provider {
@@ -46,6 +47,7 @@ func (p *provider) close(context.Context) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	clear(p.sessions)
+	clear(p.directories)
 	return nil
 }
 

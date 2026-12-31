@@ -28,7 +28,12 @@ func (p *provider) FetchQuota(ctx context.Context, r api.QuotaFetchRequest) (api
 		return out, nil
 	}
 	if !a.Token.Expiry.IsZero() && !a.Token.Expiry.After(time.Now()) {
-		return out, failure(409, "额度授权已过期，请从千问 Token Plan 的已有账号重新授权")
+		when := a.Token.Expiry.In(time.FixedZone("CST", 8*3600)).Format("2006-01-02 15:04")
+		hint := ""
+		if a.Key != "" {
+			hint = "。已有套餐 Key，Key 栏留空即可，推理无需额度授权"
+		}
+		return out, failure(409, "额度授权已过期（北京时间 "+when+"）。请打开 OAuth 登录 → 千问 Token Plan → 已有账号，加载原账号，重新授权查询额度并保存"+hint)
 	}
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()

@@ -474,6 +474,37 @@ plugins:
 	stop = start()
 	verifyOAuth()
 
+	// Renew an existing expired grant without entering a new API key.
+	stop()
+	authPath := filepath.Join(root, "auth", filename)
+	raw, err := os.ReadFile(authPath)
+	must(err)
+	var data map[string]any
+	must(json.Unmarshal(raw, &data))
+	data["oauth"] = map[string]any{"access_token": "expired-fixture", "expires_at": "2001-01-01T00:00:00Z"}
+	data["excluded_models"] = []string{"qplan/auto"}
+	raw, err = json.Marshal(data)
+	must(err)
+	must(os.WriteFile(authPath, raw, 0600))
+	stop = start()
+	state = selectAccount(true)
+	update = map[string]any{"action": "start", "state": state, "auth_index": index, "platform": "qianwen"}
+	call(path, admin, update, 200, &flow)
+	update["action"] = "complete"
+	call(path, admin, update, 200, &completed)
+	update["action"], update["include_oauth"] = "save", true
+	call(path, admin, update, 200, nil)
+	checkStatus(state)
+	raw, err = os.ReadFile(authPath)
+	must(err)
+	if !bytes.Contains(raw, []byte("fixture-cpa-oauth")) || !bytes.Contains(raw, []byte("qplan/auto")) {
+		t.Fatal("renewed OAuth or exclusions missing on disk")
+	}
+	verifyOAuth()
+	stop()
+	stop = start()
+	verifyOAuth()
+
 	// Replace only the key in a fresh session, with no device flow.
 	state = selectAccount(true)
 	rotated.Store(true)

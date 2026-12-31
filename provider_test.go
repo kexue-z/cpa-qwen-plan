@@ -153,3 +153,43 @@ type failingRefresh struct{ device }
 func (failingRefresh) Refresh(context.Context, plan.Token) (plan.Token, error) {
 	return plan.Token{}, errors.New("expired")
 }
+
+type intermittentDirectory struct {
+	api.HostHTTPClient
+	calls  int
+	status int
+}
+
+func (d *intermittentDirectory) Do(context.Context, api.HTTPRequest) (api.HTTPResponse, error) {
+	d.calls++
+	if d.calls == 2 {
+		return api.HTTPResponse{StatusCode: 200, Body: []byte(`{"data":[{"id":"qwen4-max"}]}`)}, nil
+	}
+	return api.HTTPResponse{StatusCode: d.status}, nil
+}
+func TestDirectoryRecovery(t *testing.T) {
+	p := newProvider(nil, nil)
+	dir := &intermittentDirectory{status: 503}
+	req := api.AuthModelRequest{AuthID: "a.json", StorageJSON: []byte(`{"type":"qwen-plan","platform":"qianwen","api_key":"sk-sp-test-placeholder","excluded_models":["qplan/auto"],"oauth":{"access_token":"test","expires_at":"2026-12-26T09:26:14Z"}}`), HTTPClient: dir}
+	check := func(want string) {
+		t.Helper()
+		got, err := p.ModelsForAuth(t.Context(), req)
+		if err != nil || (want == "" && len(got.Models) != 0) || (want != "" && (len(got.Models) != 1 || got.Models[0].ID != want)) {
+			t.Fatalf("want %q got %v %v", want, got.Models, err)
+		}
+	}
+	check("qplan/qwen4-max")
+	check("qplan/qwen4-max")
+	old := req.StorageJSON
+	req.StorageJSON = []byte(strings.Replace(string(old), "placeholder", "replacement", 1))
+	check("qplan/auto")
+	req.StorageJSON = old
+	dir.status = 403
+	check("")
+	dir.status = 503
+	check("qplan/auto")
+	_, err := p.FetchQuota(t.Context(), api.QuotaFetchRequest{StorageJSON: old})
+	if err == nil || !strings.Contains(err.Error(), "2026-12-26 17:26") || !strings.Contains(err.Error(), "留空") {
+		t.Fatalf("missing renewal guidance: %v", err)
+	}
+}
